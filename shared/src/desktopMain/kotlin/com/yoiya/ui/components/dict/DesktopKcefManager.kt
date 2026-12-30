@@ -151,7 +151,7 @@ object DesktopKcefManager {
                             "sw-compositing" -> addArgs("--disable-gpu-compositing")
                             else -> addArgs("--disable-gpu", "--disable-gpu-compositing")
                         }
-                        addArgs("--disable-background-timer-throttling")
+                        addArgs("--disable-background-timer-throttling", "--disable-smooth-scrolling")
                         if (mirrorUrl.isNotEmpty()) {
                             download {
                                 custom(mirrorUrl)

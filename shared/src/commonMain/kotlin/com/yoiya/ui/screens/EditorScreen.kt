@@ -1301,6 +1301,7 @@ private fun EditorScreenState.EditorScreenContent(
                 val updated = store.repository.enrichSingleCover(proj.id)
                 if (updated != null) {
                     project = updated.copy(blocks = proj.blocks)
+                    store.bumpCoverRevision()
                     store.updateActiveProjectSummary(project!!)
                     store.markProjectsRefreshDeferred(notifyBridge = true)
                     if (store.editorTarget == null && !store.editorClosingAnimating) {

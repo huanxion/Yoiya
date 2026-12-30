@@ -245,13 +245,20 @@ class YoiyaRepository(
                 return@withContext SongProject.fromJson(localDb.saveProject(proj))
             }
         }
-        val query = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ").ifBlank { trTitle }
-        if (query.isBlank()) return@withContext null
+        val queries = buildCoverSearchQueries(title, artist, trTitle)
+        if (queries.isEmpty()) return@withContext null
         val includeQq = getSettingsInternal().enabledLyricSources.let { it.isEmpty() || "qq" in it }
-        val res = scraper.searchSongsMultiSource(query, includeQq)
-        val cands = res.getAsJsonArray("candidates") ?: JsonArray()
-        val pickedObj = downloadFirstValidCandidateCover(cands) ?: return@withContext null
-        val (picked, localCover) = pickedObj
+        var pickedObj: Pair<JsonObject, String>? = null
+        for (query in queries) {
+            val res = scraper.searchSongsMultiSource(query, includeQq)
+            val cands = res.getAsJsonArray("candidates") ?: JsonArray()
+            val hit = downloadFirstValidCandidateCover(cands)
+            if (hit != null) {
+                pickedObj = hit
+                break
+            }
+        }
+        val (picked, localCover) = pickedObj ?: return@withContext null
         proj.addProperty("coverUrl", localCover)
         if (artist.isBlank()) picked.get("artist")?.asString?.takeIf { it.isNotBlank() }?.let { proj.addProperty("artist", it) }
         if ((proj.get("vocalist")?.asString ?: "").isBlank()) picked.get("vocalist")?.asString?.takeIf { it.isNotBlank() }?.let { proj.addProperty("vocalist", it) }
@@ -777,11 +784,18 @@ class YoiyaRepository(
                         continue
                     }
                 }
-                val query = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ").ifBlank { trTitle }
-                if (query.isNotBlank()) {
-                    val res = scraper.searchSongsMultiSource(query, includeQq)
-                    val cands = res.getAsJsonArray("candidates") ?: JsonArray()
-                    val pickedPair = downloadFirstValidCandidateCover(cands)
+                val queries = buildCoverSearchQueries(title, artist, trTitle)
+                if (queries.isNotEmpty()) {
+                    var pickedPair: Pair<JsonObject, String>? = null
+                    for (query in queries) {
+                        val res = scraper.searchSongsMultiSource(query, includeQq)
+                        val cands = res.getAsJsonArray("candidates") ?: JsonArray()
+                        val hit = downloadFirstValidCandidateCover(cands)
+                        if (hit != null) {
+                            pickedPair = hit
+                            break
+                        }
+                    }
                     if (pickedPair != null) {
                         val (picked, localCover) = pickedPair
                         proj.addProperty("coverUrl", localCover)
@@ -1332,4 +1346,51 @@ class YoiyaRepository(
             handle.dispose()
         }
     }
+}
+
+private val COVER_QUERY_BRACKET_RE = Regex("""\s*(?:\([^)]*\)|（[^）]*）|\[[^]]*]|【[^】]*】)""")
+private val COVER_QUERY_SUFFIX_RE = Regex("""\s+(?:feat\.?|ft\.?|ver\.?|version|cover|covered\s+by)\b.*$""", RegexOption.IGNORE_CASE)
+
+private fun cleanCoverSearchTitle(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    var cleaned = COVER_QUERY_BRACKET_RE.replace(trimmed, " ")
+    cleaned = COVER_QUERY_SUFFIX_RE.replace(cleaned, " ")
+    return cleaned.replace(Regex("""\s+"""), " ").trim()
+}
+
+internal fun buildCoverSearchQueries(
+    title: String,
+    artist: String,
+    translatedTitle: String
+): List<String> {
+    val t = title.trim()
+    val a = artist.trim()
+    val tr = translatedTitle.trim()
+    val out = ArrayList<String>(6)
+
+    if (t.isNotEmpty() && a.isNotEmpty()) {
+        out.add("$t $a")
+        out.add(t)
+    } else if (t.isNotEmpty()) {
+        out.add(t)
+    } else if (a.isNotEmpty()) {
+        out.add(a)
+    }
+
+    val cleanedTitle = cleanCoverSearchTitle(t)
+    if (cleanedTitle.isNotEmpty() && cleanedTitle != t) {
+        if (a.isNotEmpty()) out.add("$cleanedTitle $a")
+        out.add(cleanedTitle)
+    }
+
+    if (tr.isNotEmpty()) {
+        out.add(tr)
+        val cleanedTr = cleanCoverSearchTitle(tr)
+        if (cleanedTr.isNotEmpty() && cleanedTr != tr) {
+            out.add(cleanedTr)
+        }
+    }
+
+    return out.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 }

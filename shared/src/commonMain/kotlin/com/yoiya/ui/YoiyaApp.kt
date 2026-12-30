@@ -317,7 +317,6 @@ fun YoiyaApp(
                             store.editorClosingAnimating = false
                             if (!sameSlot) {
                                 isAnimating = true
-                                headerCoverBoundsInHost = null
                                 animProgress.snapTo(0f)
                                 // Let Frame 0 compose, measure, and lay out EditorScreen + Single-Node RubyText
                                 // BEFORE starting the 300ms animation clock, so zero frames of expand are lost!
@@ -361,6 +360,7 @@ fun YoiyaApp(
                             exitAsCrossTab = false
                             store.editorClosingAnimating = false
                             mountedTarget = null
+                            headerCoverBoundsInHost = null
                             store.flushDeferredProjectsRefresh()
                         }
                     }
@@ -376,6 +376,7 @@ fun YoiyaApp(
                     val effExitAsCrossTab = if (pendingClose && effMountedTarget != null) {
                         store.tab != effMountedTarget.originTab
                     } else exitAsCrossTab
+                    var heroCoverReady by remember(effMountedTarget?.projectId) { mutableStateOf(false) }
 
                     // All 4 primary tabs are 100% native Compose Multiplatform and kept alive across switches
                     ExpressivePageTransition(
@@ -413,7 +414,7 @@ fun YoiyaApp(
                                     store = store,
                                     isCompact = isCompact,
                                     scrollStates = projectsScrollStates,
-                                    hiddenCoverProjectId = if (effIsAnimating) effMountedTarget?.projectId else null,
+                                    hiddenCoverProjectId = if (effIsAnimating && heroCoverReady) effMountedTarget?.projectId else null,
                                     onRegisterItemBounds = onTabRegisterItemBounds,
                                     onUnregisterItemBounds = onUnregisterItemBounds
                                 )
@@ -442,7 +443,8 @@ fun YoiyaApp(
                                     liveCardRectsInHost = liveCardRectsInHost,
                                     liveCoverRectsInHost = liveCoverRectsInHost,
                                     headerCoverBoundsInHost = headerCoverBoundsInHost,
-                                    onHeaderCoverBounds = onTabHeaderCoverBounds
+                                    onHeaderCoverBounds = onTabHeaderCoverBounds,
+                                    onHeroCoverReady = { heroCoverReady = true }
                                 )
                             }
                         }
@@ -470,7 +472,8 @@ fun YoiyaApp(
                                     liveCardRectsInHost = liveCardRectsInHost,
                                     liveCoverRectsInHost = liveCoverRectsInHost,
                                     headerCoverBoundsInHost = headerCoverBoundsInHost,
-                                    onHeaderCoverBounds = onExternalHeaderCoverBounds
+                                    onHeaderCoverBounds = onExternalHeaderCoverBounds,
+                                    onHeroCoverReady = { heroCoverReady = true }
                                 )
                             }
                         }
@@ -558,7 +561,8 @@ private fun EditorContainerTransformOverlay(
     liveCardRectsInHost: Map<String, Rect>,
     liveCoverRectsInHost: Map<String, Rect>,
     headerCoverBoundsInHost: Rect?,
-    onHeaderCoverBounds: (Rect) -> Unit
+    onHeaderCoverBounds: (Rect) -> Unit,
+    onHeroCoverReady: () -> Unit = {}
 ) {
     val density = LocalDensity.current
     val settled = !isAnimating && !isClosing
@@ -759,7 +763,7 @@ private fun EditorContainerTransformOverlay(
     // Pure GPU flying Hero Cover (0 recompositions per frame)
     if (hasHeroCover) {
         val fallbackDst = with(density) {
-            val topOff = if (isCompact) 44.dp.toPx() else 12.dp.toPx()
+            val topOff = if (isCompact && !PlatformInfo.isDesktop) 44.dp.toPx() else 12.dp.toPx()
             val leftOff = if (isCompact) 58.dp.toPx() else 68.dp.toPx()
             val sz = 40.dp.toPx()
             Rect(leftOff, topOff, leftOff + sz, topOff + sz)
@@ -794,6 +798,8 @@ private fun EditorContainerTransformOverlay(
                 title = mt.projectSummary?.title.orEmpty(),
                 coversDir = store.repository.coversDir,
                 cornerRadius = 0.dp,
+                transparentWhileLoading = true,
+                onImageReady = onHeroCoverReady,
                 modifier = with(density) {
                     Modifier
                         .size(srcCover.width.toDp(), srcCover.height.toDp())

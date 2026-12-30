@@ -137,10 +137,13 @@ fun main() {
         val initialBounds = remember {
             runCatching {
                 val work = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
-                val w = minOf(1200, (work.width * 0.88).toInt()).coerceAtLeast(minOf(480, work.width))
-                val h = minOf(780, (work.height * 0.88).toInt()).coerceAtLeast(minOf(520, work.height))
-                w.dp to h.dp
-            }.getOrElse { 1120.dp to 720.dp }
+                val targetAspect = 1585.0 / 1168.0
+                val maxW = minOf(1080, (work.width * 0.88).toInt()).coerceAtLeast(minOf(480, work.width))
+                val maxH = minOf(796, (work.height * 0.88).toInt()).coerceAtLeast(minOf(520, work.height))
+                val fitW = minOf(maxW, (maxH * targetAspect).toInt())
+                val fitH = (fitW / targetAspect).toInt().coerceAtMost(maxH)
+                fitW.dp to fitH.dp
+            }.getOrElse { 1080.dp to 796.dp }
         }
         val windowState = rememberWindowState(
             width = initialBounds.first,

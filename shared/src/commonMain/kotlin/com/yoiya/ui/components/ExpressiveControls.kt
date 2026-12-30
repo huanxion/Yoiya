@@ -126,8 +126,10 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
+import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.yoiya.ui.icons.LucideIcons
@@ -2431,22 +2433,40 @@ fun CoverImage(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 14.dp,
     placeholderFontSizeSp: Int = 14,
-    decodeSizePx: Int = 360
+    decodeSizePx: Int = 360,
+    transparentWhileLoading: Boolean = false,
+    onImageReady: (() -> Unit)? = null
 ) {
     val platformCtx = LocalPlatformContext.current
     val coverRevision = LocalCoverRevision.current
     val model = remember(coverUrl, coversDir, coverRevision) { resolveCoverModel(coverUrl, coversDir) }
-    val request = remember(model, coverUrl, decodeSizePx, coverRevision, platformCtx) {
+    val cacheKey = remember(coverUrl, decodeSizePx, coverRevision) {
+        "${coverUrl.trim()}#$decodeSizePx#$coverRevision"
+    }
+    val isInMemoryCache = remember(cacheKey, platformCtx, model) {
+        model != null && runCatching {
+            SingletonImageLoader.get(platformCtx).memoryCache?.get(MemoryCache.Key(cacheKey)) != null
+        }.getOrDefault(false)
+    }
+    val request = remember(model, cacheKey, decodeSizePx, isInMemoryCache, platformCtx) {
         model?.let {
             ImageRequest.Builder(platformCtx)
                 .data(it)
-                .memoryCacheKey("${coverUrl.trim()}#$decodeSizePx#$coverRevision")
+                .memoryCacheKey(cacheKey)
+                .placeholderMemoryCacheKey(cacheKey)
                 .size(decodeSizePx, decodeSizePx)
-                .crossfade(120)
+                .crossfade(if (it is File || isInMemoryCache) 0 else 120)
                 .build()
         }
     }
-    var loaded by remember(request) { mutableStateOf(false) }
+    var loaded by remember(request) { mutableStateOf(isInMemoryCache) }
+    var failed by remember(request) { mutableStateOf(false) }
+    LaunchedEffect(request, isInMemoryCache) {
+        if (isInMemoryCache) {
+            onImageReady?.invoke()
+        }
+    }
+    val showPlaceholderBg = !(transparentWhileLoading && !loaded && !failed && request != null)
     val gradient = Brush.linearGradient(
         colors = listOf(
             MaterialTheme.colorScheme.primaryContainer,
@@ -2456,10 +2476,10 @@ fun CoverImage(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(cornerRadius))
-            .background(gradient),
+            .then(if (showPlaceholderBg) Modifier.background(gradient) else Modifier),
         contentAlignment = Alignment.Center
     ) {
-        if (!loaded) {
+        if (!loaded && (!transparentWhileLoading || failed || request == null)) {
             CoverPlaceholderText(title, placeholderFontSizeSp)
         }
         if (request != null) {
@@ -2467,8 +2487,15 @@ fun CoverImage(
                 model = request,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
-                onSuccess = { loaded = true },
-                onError = { loaded = false },
+                onSuccess = {
+                    loaded = true
+                    failed = false
+                    onImageReady?.invoke()
+                },
+                onError = {
+                    loaded = false
+                    failed = true
+                },
                 modifier = Modifier.fillMaxSize()
             )
         }

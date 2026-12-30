@@ -326,10 +326,14 @@ fun SearchCorpusPane(
                 maxOf(navBarBottomPx + emptyCardBottomDp.toPx(), imeBottomPx + 12.dp.toPx()).toDp()
             }
         } else 0.dp
+        val desktopSinglePaneBottomDp = if (isSinglePane && PlatformInfo.isDesktop) {
+            if (isCompact) YoiyaSpacing.PageHorizontalCompact else YoiyaSpacing.PageHorizontalDesktop
+        } else 0.dp
+        val emptyBottomPad = if (isMobileSinglePane) mobileEmptyBottomDp else desktopSinglePaneBottomDp
         val emptyAlign = BiasAlignment(0f, if (imeBottomPx > 0) 0f else -0.06f)
         val emptySurfaceMod = Modifier
             .fillMaxSize()
-            .then(if (isMobileSinglePane) Modifier.padding(bottom = mobileEmptyBottomDp) else Modifier)
+            .then(if (emptyBottomPad > 0.dp) Modifier.padding(bottom = emptyBottomPad) else Modifier)
             .yoiyaCardShadow(emptyCardShape)
         Box(
             modifier = Modifier

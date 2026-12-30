@@ -282,7 +282,7 @@ fun SyncBackupSettingsSection(
                                 state.statusText = p.message
                             }
                         }
-                        store.refreshProjects()
+                        store.refreshProjects(bumpCoverRevision = true)
                         store.refreshAiHistoryAsync()
                         store.refreshDictSettingsAsync(forceRefresh = true)
                         store.ensureDictStylesLoaded(forceRefresh = true)
@@ -308,7 +308,7 @@ fun SyncBackupSettingsSection(
                             }
                         }
                         state.config = store.repository.getSyncConfig()
-                        store.refreshProjects()
+                        store.refreshProjects(bumpCoverRevision = true)
                         store.refreshAiHistoryAsync()
                         store.refreshDictSettingsAsync(forceRefresh = true)
                         store.ensureDictStylesLoaded(forceRefresh = true)
@@ -345,7 +345,7 @@ fun SyncBackupSettingsSection(
                         }
                         state.config = store.repository.getSyncConfig()
                         if (report.hasChanges) {
-                            store.refreshProjects()
+                            store.refreshProjects(bumpCoverRevision = true)
                             store.refreshAiHistoryAsync()
                             if (report.dictsPulled > 0) {
                                 store.refreshDictSettingsAsync(forceRefresh = true)
@@ -388,7 +388,7 @@ fun SyncBackupSettingsSection(
                     try {
                         store.repository.rollbackToRestorePoint(ptId)
                         state.restorePoints = store.repository.listRestorePoints()
-                        store.refreshProjects()
+                        store.refreshProjects(bumpCoverRevision = true)
                         store.refreshAiHistoryAsync()
                         store.refreshDictSettingsAsync(forceRefresh = true)
                         store.notify("已回滚到还原点 $ptId")
@@ -773,7 +773,7 @@ private fun SyncOptionsCard(
                                 }
                                 state.config = store.repository.getSyncConfig()
                                 if (report.hasChanges) {
-                                    store.refreshProjects()
+                                    store.refreshProjects(bumpCoverRevision = true)
                                     store.refreshAiHistoryAsync()
                                     if (report.dictsPulled > 0) {
                                         store.refreshDictSettingsAsync(forceRefresh = true)
