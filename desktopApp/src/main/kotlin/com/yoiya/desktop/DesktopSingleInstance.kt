@@ -2,8 +2,10 @@ package com.yoiya.desktop
 
 import com.sun.jna.Native
 import com.yoiya.app.model.AppDisplayName
+import com.sun.jna.platform.win32.Kernel32
 import com.sun.jna.platform.win32.User32
 import com.sun.jna.platform.win32.WinDef.HWND
+import com.sun.jna.platform.win32.WinNT
 import com.sun.jna.platform.win32.WinUser
 import java.awt.Frame
 import java.awt.Window
@@ -35,7 +37,8 @@ class DesktopSingleInstance private constructor(
     private val channel: FileChannel,
     private val fileLock: FileLock,
     private val portFile: File,
-    private val serverSocket: ServerSocket
+    private val serverSocket: ServerSocket,
+    private val winMutexHandle: WinNT.HANDLE?
 ) {
     private val released = AtomicBoolean(false)
 
@@ -108,11 +111,15 @@ class DesktopSingleInstance private constructor(
         runCatching { fileLock.release() }
         runCatching { channel.close() }
         runCatching { raf.close() }
+        if (winMutexHandle != null) {
+            runCatching { Kernel32.INSTANCE.CloseHandle(winMutexHandle) }
+        }
     }
 
     companion object {
         private const val LOCK_FILENAME = ".yoiya-desktop.lock"
         private const val PORT_FILENAME = ".yoiya-desktop.port"
+        const val WINDOWS_APP_MUTEX_NAME = "YoiyaSingleInstanceMutex"
 
         private fun isWindows(): Boolean =
             (System.getProperty("os.name") ?: "").lowercase().contains("win")
@@ -160,7 +167,16 @@ class DesktopSingleInstance private constructor(
             runCatching {
                 portFile.writeText("${server.localPort}\n$pid", Charsets.UTF_8)
             }
-            return DesktopSingleInstance(raf, channel, fileLock, portFile, server)
+            val winMutex = if (isWindows()) {
+                runCatching {
+                    Kernel32.INSTANCE.CreateMutex(null, false, WINDOWS_APP_MUTEX_NAME)
+                }.onFailure { err ->
+                    System.err.println("[Yoiya] Failed to create Win32 mutex $WINDOWS_APP_MUTEX_NAME: ${err.message}")
+                }.getOrNull()
+            } else {
+                null
+            }
+            return DesktopSingleInstance(raf, channel, fileLock, portFile, server, winMutex)
         }
 
         private fun tryFocusExistingInstance(portFile: File): Boolean {

@@ -83,48 +83,7 @@ import java.awt.dnd.DropTargetEvent
 import java.io.File
 import javax.imageio.ImageIO
 
-private fun resolveDesktopDataDir(): File {
-    val candidates = listOf(
-        File("data"),
-        File("../data")
-    )
-    for (c in candidates) {
-        if (File(c, LocalDb.DB_FILENAME).exists() || File(c, LocalDb.LEGACY_DB_FILENAME).exists()) {
-            return c.canonicalFile
-        }
-    }
-    val localAppData = System.getenv("LOCALAPPDATA")
-    return if (!localAppData.isNullOrBlank()) {
-        val yoiyaRoot = File(localAppData, "Yoiya")
-        val yoiyaData = File(yoiyaRoot, "data")
-        val legacyRoot = File(localAppData, "TransEasy")
-        val legacyData = File(legacyRoot, "data")
-        if (!File(yoiyaData, LocalDb.DB_FILENAME).exists() && File(legacyData, LocalDb.LEGACY_DB_FILENAME).exists()) {
-            if (!yoiyaRoot.exists() && runCatching { legacyRoot.renameTo(yoiyaRoot) }.getOrDefault(false)) {
-                yoiyaData
-            } else {
-                legacyData
-            }
-        } else {
-            yoiyaData.apply { mkdirs() }
-        }
-    } else {
-        val home = System.getProperty("user.home")
-        val yoiyaRoot = File(home, ".yoiya")
-        val yoiyaData = File(yoiyaRoot, "data")
-        val legacyRoot = File(home, ".transeasy")
-        val legacyData = File(legacyRoot, "data")
-        if (!File(yoiyaData, LocalDb.DB_FILENAME).exists() && File(legacyData, LocalDb.LEGACY_DB_FILENAME).exists()) {
-            if (!yoiyaRoot.exists() && runCatching { legacyRoot.renameTo(yoiyaRoot) }.getOrDefault(false)) {
-                yoiyaData
-            } else {
-                legacyData
-            }
-        } else {
-            yoiyaData.apply { mkdirs() }
-        }
-    }
-}
+private fun resolveDesktopDataDir(): File = DesktopDataDirResolver.resolve()
 
 fun main() {
     System.setProperty("java.net.useSystemProxies", "true")

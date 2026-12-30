@@ -1,9 +1,65 @@
+import com.android.build.api.variant.FilterConfiguration
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.compose")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val yoiyaVersionName = (
+    findProperty("yoiyaVersionName")
+        ?: findProperty("yoiya.versionName")
+        ?: "1.0.0"
+    ).toString().trim()
+
+val yoiyaVersionCode = (
+    findProperty("yoiyaVersionCode")
+        ?: findProperty("yoiya.versionCode")
+        ?: "1"
+    ).toString().trim().toIntOrNull() ?: 1
+
+val enableAbiSplit = (findProperty("yoiyaSplitAbi") ?: "false")
+    .toString()
+    .equals("true", ignoreCase = true)
+
+val releaseSigningProps = Properties().apply {
+    val propsFile = rootProject.file("keystore.properties")
+    if (propsFile.isFile) {
+        propsFile.inputStream().use { load(it) }
+    }
+}
+
+val ksStoreFile = (
+    releaseSigningProps.getProperty("storeFile")
+        ?: System.getenv("ANDROID_KEYSTORE_PATH")
+    )?.trim().orEmpty()
+val ksStorePassword = (
+    releaseSigningProps.getProperty("storePassword")
+        ?: System.getenv("ANDROID_KEYSTORE_PASSWORD")
+    )?.trim().orEmpty()
+val ksKeyAlias = (
+    releaseSigningProps.getProperty("keyAlias")
+        ?: System.getenv("ANDROID_KEY_ALIAS")
+    )?.trim().orEmpty()
+val ksKeyPassword = (
+    releaseSigningProps.getProperty("keyPassword")
+        ?: System.getenv("ANDROID_KEY_PASSWORD")
+    )?.trim().orEmpty()
+
+val resolvedKeystoreFile = if (ksStoreFile.isNotEmpty()) rootProject.file(ksStoreFile) else null
+val hasReleaseSigning = resolvedKeystoreFile != null &&
+    resolvedKeystoreFile.isFile &&
+    ksStorePassword.isNotEmpty() &&
+    ksKeyAlias.isNotEmpty() &&
+    ksKeyPassword.isNotEmpty()
+
+val abiVersionCodes = mapOf(
+    "armeabi-v7a" to 2,
+    "arm64-v8a" to 3,
+    "x86_64" to 4
+)
 
 android {
     namespace = "com.yoiya.app"
@@ -13,11 +69,35 @@ android {
         applicationId = "com.yoiya.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = yoiyaVersionCode
+        versionName = yoiyaVersionName
 
-        ndk {
-            abiFilters += listOf("arm64-v8a")
+        if (!enableAbiSplit) {
+            ndk {
+                abiFilters += listOf("arm64-v8a")
+            }
+        }
+    }
+
+    if (enableAbiSplit) {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a", "armeabi-v7a", "x86_64")
+                isUniversalApk = false
+            }
+        }
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = resolvedKeystoreFile
+                storePassword = ksStorePassword
+                keyAlias = ksKeyAlias
+                keyPassword = ksKeyPassword
+            }
         }
     }
 
@@ -29,7 +109,15 @@ android {
         release {
             isMinifyEnabled = false
             isDebuggable = false
-            signingConfig = signingConfigs.getByName("debug")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            } else {
+                logger.warn(
+                    "[Yoiya] Release keystore not configured (keystore.properties or ANDROID_KEYSTORE_* env vars). " +
+                        "Falling back to debug signing."
+                )
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
     }
 
@@ -78,6 +166,20 @@ android {
 
     androidResources {
         noCompress += listOf("dat", "bin", "gz")
+    }
+}
+
+if (enableAbiSplit) {
+    androidComponents {
+        onVariants { variant ->
+            variant.outputs.forEach { output ->
+                val abi = output.filters.find { it.filterType == FilterConfiguration.FilterType.ABI }?.identifier
+                val offset = abiVersionCodes[abi] ?: 0
+                if (offset > 0) {
+                    output.versionCode.set(yoiyaVersionCode * 10 + offset)
+                }
+            }
+        }
     }
 }
 

@@ -1,0 +1,410 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version_override:
+        description: 'Optional version override for dry-run builds (e.g. 1.0.0-rc.1)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  resolve-meta:
+    name: Resolve Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      version_code: ${{ steps.meta.outputs.version_code }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      publish_release: ${{ steps.meta.outputs.publish_release }}
+      tag_name: ${{ steps.meta.outputs.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - id: meta
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version_override }}
+        run: |
+          set -euo pipefail
+
+          prop_version=$(grep -E '^yoiya\.versionName=' gradle.properties | cut -d= -f2- | tr -d '[:space:]')
+          prop_code=$(grep -E '^yoiya\.versionCode=' gradle.properties | cut -d= -f2- | tr -d '[:space:]')
+          prop_version=${prop_version:-1.0.0}
+          prop_code=${prop_code:-1}
+
+          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF_NAME}"
+            version="${tag#v}"
+            publish_release="true"
+          else
+            tag=""
+            if [[ -n "$INPUT_VERSION" ]]; then
+              version="${INPUT_VERSION#v}"
+            else
+              version="${prop_version}-dryrun"
+            fi
+            publish_release="false"
+          fi
+
+          if [[ "$version" == *-* ]]; then
+            is_prerelease="true"
+          else
+            is_prerelease="false"
+          fi
+
+          # Derive monotonic versionCode from SemVer tag when possible (MAJOR*10000 + MINOR*100 + PATCH).
+          base_ver="${version%%-*}"
+          if [[ "$base_ver" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            major="${BASH_REMATCH[1]}"
+            minor="${BASH_REMATCH[2]}"
+            patch="${BASH_REMATCH[3]}"
+            version_code=$((10#$major * 10000 + 10#$minor * 100 + 10#$patch))
+            if (( version_code < prop_code )); then
+              version_code="$prop_code"
+            fi
+          else
+            version_code="$prop_code"
+          fi
+
+          {
+            echo "version=$version"
+            echo "version_code=$version_code"
+            echo "is_prerelease=$is_prerelease"
+            echo "publish_release=$publish_release"
+            echo "tag_name=$tag"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Resolved: version=$version version_code=$version_code prerelease=$is_prerelease publish=$publish_release tag=$tag"
+
+  build-android:
+    name: Build Android APKs
+    needs: resolve-meta
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Run shared unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew :shared:desktopTest
+
+      - name: Decode optional Android release keystore
+        id: keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$KEYSTORE_B64" && -n "$KEYSTORE_PASS" && -n "$KEY_ALIAS" && -n "$KEY_PASS" ]]; then
+            echo "$KEYSTORE_B64" | base64 -d > "${RUNNER_TEMP}/yoiya-release.jks"
+            echo "ANDROID_KEYSTORE_PATH=${RUNNER_TEMP}/yoiya-release.jks" >> "$GITHUB_ENV"
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "Android release keystore configured."
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Android debug signing::ANDROID_KEYSTORE_* secrets not set; APKs will be signed with the debug key."
+          fi
+
+      - name: Build multi-ABI release APKs
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:assembleRelease \
+            -PyoiyaSplitAbi=true \
+            -PyoiyaVersionName="${{ needs.resolve-meta.outputs.version }}" \
+            -PyoiyaVersionCode="${{ needs.resolve-meta.outputs.version_code }}"
+
+      - name: Stage and verify split APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.resolve-meta.outputs.version }}"
+          OUT_DIR="${RUNNER_TEMP}/android-release"
+          mkdir -p "$OUT_DIR"
+
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            src="app/build/outputs/apk/release/app-${abi}-release.apk"
+            if [[ ! -f "$src" ]]; then
+              echo "ERROR: Missing expected APK: $src"
+              ls -la app/build/outputs/apk/release/
+              exit 1
+            fi
+            dst="${OUT_DIR}/yoiya-${VERSION}-android-${abi}.apk"
+            cp "$src" "$dst"
+
+            # Verify KMP commonMain/resources dict files and zstd native library are packed and non-empty.
+            python3 - "$dst" "$abi" <<'PY'
+          import sys, zipfile
+          apk, abi = sys.argv[1], sys.argv[2]
+          required = [
+              "dict/ja_transforms.json",
+              "dict/ja_transform_labels_zh.json",
+              "dict/kanji_variants.tsv",
+              f"lib/{abi}/libzstd-jni-1.5.6-6.so",
+          ]
+          with zipfile.ZipFile(apk, "r") as zf:
+              infos = {i.filename: i.file_size for i in zf.infolist()}
+          missing = [p for p in required if infos.get(p, 0) <= 0]
+          if missing:
+              raise SystemExit(f"{apk} is missing or has empty entries: {missing}")
+          print(f"Verified {apk}: " + ", ".join(f"{p}={infos[p]}B" for p in required))
+          PY
+          done
+
+          ls -lh "$OUT_DIR"
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: yoiya-android
+          path: ${{ runner.temp }}/android-release/*.apk
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows Installer & Portable ZIP
+    needs: resolve-meta
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Run desktop tests & create distributable
+        shell: pwsh
+        run: |
+          .\gradlew.bat :desktopApp:test :desktopApp:createDistributable `
+            "-PyoiyaVersionName=${{ needs.resolve-meta.outputs.version }}"
+          if ($LASTEXITCODE -ne 0) { throw "Gradle Windows build failed with exit code $LASTEXITCODE" }
+
+      - name: Resolve JBR/KCEF release tag
+        id: jbr
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $tag = & "$PWD\tool\bundle_kcef_windows.ps1" -PrintTagOnly
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($tag)) {
+            throw "Failed to resolve JBR/KCEF release tag."
+          }
+          Write-Output "tag=$tag" >> $env:GITHUB_OUTPUT
+          Write-Host "Resolved JBR/KCEF tag: $tag"
+
+      - name: Cache JBR/KCEF archive
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\yoiya-kcef-cache
+          key: jbr-kcef-win-x64-${{ steps.jbr.outputs.tag }}
+
+      - name: Bundle offline KCEF into distributable
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $target = "$PWD\desktopApp\build\compose\binaries\main\app\Yoiya\app\resources\kcef-bundle"
+          & "$PWD\tool\bundle_kcef_windows.ps1" `
+            -TargetDir $target `
+            -CacheDir "$env:RUNNER_TEMP\yoiya-kcef-cache" `
+            -JbrReleaseTag "${{ steps.jbr.outputs.tag }}"
+          if ($LASTEXITCODE -ne 0) { throw "KCEF bundling failed with exit code $LASTEXITCODE" }
+
+      - name: Verify Windows payload completeness
+        shell: pwsh
+        run: |
+          $appDir = "$PWD\desktopApp\build\compose\binaries\main\app\Yoiya"
+          $required = @(
+            "Yoiya.exe",
+            "runtime\bin\java.dll",
+            "app\resources\kcef-bundle\libcef.dll",
+            "app\resources\kcef-bundle\icudtl.dat",
+            "app\resources\kcef-bundle\install.lock"
+          )
+          $missing = @()
+          foreach ($rel in $required) {
+            if (-not (Test-Path -LiteralPath (Join-Path $appDir $rel) -PathType Leaf)) {
+              $missing += $rel
+            }
+          }
+          if ($missing.Count -gt 0) {
+            throw "Windows distributable missing required file(s): $($missing -join ', ')"
+          }
+          Write-Host "Windows distributable payload verified."
+
+      - name: Check Windows code signing configuration
+        shell: pwsh
+        run: |
+          if ("${{ secrets.WINDOWS_SIGN_ENABLED }}" -ne "true") {
+            Write-Host "::warning title=Windows installer unsigned::Code signing is not yet configured; users may see SmartScreen prompt."
+          }
+
+      - name: Build portable ZIP
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.resolve-meta.outputs.version }}"
+          $src = "$PWD\desktopApp\build\compose\binaries\main\app\Yoiya"
+          $stageRoot = "$env:RUNNER_TEMP\yoiya-portable-stage"
+          $stageApp = Join-Path $stageRoot "Yoiya-$ver"
+          $outDir = "$env:RUNNER_TEMP\windows-release"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          if (Test-Path -LiteralPath $stageRoot) { Remove-Item -LiteralPath $stageRoot -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $stageRoot | Out-Null
+
+          Copy-Item -LiteralPath $src -Destination $stageApp -Recurse -Force
+          New-Item -ItemType File -Force -Path (Join-Path $stageApp ".portable") | Out-Null
+
+          $zipPath = Join-Path $outDir "yoiya-$ver-windows-portable.zip"
+          Compress-Archive -Path $stageApp -DestinationPath $zipPath -CompressionLevel Optimal -Force
+          $sizeMB = [math]::Round((Get-Item -LiteralPath $zipPath).Length / 1MB, 1)
+          Write-Host "Portable ZIP built: $zipPath ($sizeMB MB)"
+          if ($sizeMB -lt 100) {
+            throw "Portable ZIP is unexpectedly small ($sizeMB MB); KCEF bundle may be missing."
+          }
+
+      - name: Ensure Inno Setup 6.7.3 & compile installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          function Test-Inno67Capable([string]$compiler) {
+            if (-not (Test-Path -LiteralPath $compiler)) { return $false }
+            $probeDir = Join-Path $env:RUNNER_TEMP 'iscc-probe'
+            New-Item -ItemType Directory -Force -Path $probeDir | Out-Null
+            $probe = Join-Path $probeDir 'probe.iss'
+            @(
+              '[Setup]',
+              'AppName=Probe',
+              'AppVersion=1.0',
+              'DefaultDirName={localappdata}\Programs\Probe',
+              "OutputDir=$probeDir",
+              'OutputBaseFilename=probe',
+              'RedirectionGuard=no',
+              'WizardStyle=modern dynamic windows11 hidebevels',
+              '[Files]'
+            ) | Set-Content -LiteralPath $probe -Encoding UTF8
+            & $compiler $probe | Out-Null
+            return ($LASTEXITCODE -eq 0)
+          }
+
+          if (-not (Test-Inno67Capable $iscc)) {
+            Write-Host "Installing pinned Inno Setup 6.7.3..."
+            $setupExe = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.3.exe'
+            $url = 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe'
+            $expected = '9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732'
+            $ProgressPreference = "SilentlyContinue"
+            Invoke-WebRequest -Uri $url -OutFile $setupExe -UseBasicParsing
+            $actual = (Get-FileHash -LiteralPath $setupExe -Algorithm SHA256).Hash
+            if ($actual -ne $expected) {
+              throw "Inno Setup 6.7.3 SHA-256 mismatch: expected=$expected actual=$actual"
+            }
+            $p = Start-Process -FilePath $setupExe -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-') -PassThru
+            if (-not $p.WaitForExit(180000) -or $p.ExitCode -ne 0) {
+              throw "Inno Setup 6.7.3 installation failed (exit=$($p.ExitCode))"
+            }
+            if (-not (Test-Inno67Capable $iscc)) {
+              throw "ISCC still rejects Inno 6.7 directives after installing 6.7.3."
+            }
+          }
+
+          $ver = "${{ needs.resolve-meta.outputs.version }}"
+          $src = "$PWD\desktopApp\build\compose\binaries\main\app\Yoiya"
+          $outDir = "$env:RUNNER_TEMP\windows-release"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          & $iscc "/DAppVersion=$ver" "/DSourceDir=$src" "/DOutputDir=$outDir" "$PWD\windows\installer\yoiya.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC compilation failed with exit code $LASTEXITCODE" }
+
+          $installer = Join-Path $outDir "yoiya-$ver-windows-setup.exe"
+          if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
+            throw "Expected installer not found: $installer"
+          }
+          $sizeMB = [math]::Round((Get-Item -LiteralPath $installer).Length / 1MB, 1)
+          Write-Host "Installer built: $installer ($sizeMB MB)"
+          if ($sizeMB -lt 100) {
+            throw "Installer is unexpectedly small ($sizeMB MB); KCEF bundle may be missing."
+          }
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: yoiya-windows
+          path: |
+            ${{ runner.temp }}/windows-release/*.exe
+            ${{ runner.temp }}/windows-release/*.zip
+          if-no-files-found: error
+
+  publish-release:
+    name: Generate Checksums & Draft Release
+    needs: [resolve-meta, build-android, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          ls -lh
+          sha256sum yoiya-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload checksums artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yoiya-checksums
+          path: dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Create Draft GitHub Release
+        if: ${{ needs.resolve-meta.outputs.publish_release == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ needs.resolve-meta.outputs.tag_name }}
+          VERSION: ${{ needs.resolve-meta.outputs.version }}
+          IS_PRERELEASE: ${{ needs.resolve-meta.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          args=(
+            release create "$TAG_NAME"
+            dist/yoiya-*
+            dist/SHA256SUMS.txt
+            --draft
+            --generate-notes
+            --title "Yoiya $VERSION"
+          )
+          if [[ "$IS_PRERELEASE" == "true" ]]; then
+            args+=(--prerelease)
+          fi
+          gh "${args[@]}"

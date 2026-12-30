@@ -39,3 +39,9 @@
   - **严禁裸用 `Dialog(` / `AlertDialog(`**：所有大小弹窗与确认弹窗必须复用 `ExpressiveDialog`、`ExpressiveDialogHost` 或 `ExpressiveAlertDialog` / `ExpressiveAlertDialogHost`，确保桌面端与手机端均具备完整的入场（`0.94→1.0` + `10dp` 上浮 + 遮罩淡入）与退场（`150ms` 无回弹微缩淡出）动画；弹窗内关闭按钮应调用 `requestDismiss()` 而非直接置空状态。
   - **复用 `YoiyaMotion` 物理参数**：空间变换使用 `spatialFast/Default/Gentle()`，透明/颜色变化使用 `effectsFast/Default()`（零过冲）；侧栏/抽屉/折叠区必须复用 `YoiyaMotion.sidebarEnter/Exit()`、`drawerSlideIn/Out()`、`collapseEnter/Exit()`，禁止随意手写重复贝塞尔曲线或裸默认 `AnimatedVisibility`。
 - **封面本地化与缓存刷新**：`CoverImage` 依赖 `LocalCoverRevision` 并在 `ImageRequest` 上携带版本化 `memoryCacheKey`；任何写入/同步/恢复/自愈本地封面后必须递增 `AppStore.coverRevision`（或经 `refreshProjects()` 触发），且双端（`Main.kt` 与 `MainActivity.kt`）必须初始化 `initYoiyaImageLoader()`。
+
+## Git 分支与日常开发协作规范（`dev` 分支 & Vibe Coding）
+- **分支边界（`main` 只读稳定、`dev` 日常迭代）**：正式发版并拉出 `dev` 分支后，日常开发与 AI 辅助改码一律在 `dev`（或临时 `feat/*` / `exp/*` 分支）进行；**严禁直接在 `main` 上做实验性修改**，未经用户明确确认不得向 `main` 合并或执行 `git push`。
+- **小步提交留存档点**：每完成一个可编译、验证通过的小功能或 Bug 修复即做一次 `git commit`；大型重构或不确定方案先从 `dev` 切临时分支，失败时直接 `git reset` / 删分支回退，避免多轮叠加改坏后难以恢复。
+- **跨端回归门禁（`dev` → `main` 合并前必跑）**：合并回 `main` 发版前至少验证 `:shared:desktopTest`、`:desktopApp:compileKotlin`、`:app:assembleDebug`（含 APK 内 `commonMain/resources` 条目非空校验），并真机 `adb install -r` 复测；合并优先使用 `git merge --no-ff dev` 或 PR 以保持 `main` 清晰的版本节点历史。
+- **提交前工作区自查**：每次 `git commit` 前检查 `git status`，确保 `data/`、`local.properties`、`local.env.ps1`、`*.apk`、`*.jks`、`keystore.properties` 及临时导出的备份/测试产物绝不误入暂存区。
