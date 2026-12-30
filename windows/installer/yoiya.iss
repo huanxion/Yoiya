@@ -189,7 +189,7 @@ begin
     if not ForceDirectories(Dir) then Exit;
   end;
 
-  ProbeFile := AddBackslash(Dir) + '.yoiya-write-probe-' + IntToStr(GetTickCount);
+  ProbeFile := AddBackslash(Dir) + '.yoiya-setup-write-test';
   if SaveStringToFile(ProbeFile, 'ok', False) then
   begin
     DeleteFile(ProbeFile);
