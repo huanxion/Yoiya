@@ -398,6 +398,7 @@ jobs:
           set -euo pipefail
           args=(
             release create "$TAG_NAME"
+            --repo "${GITHUB_REPOSITORY}"
             dist/yoiya-*
             dist/SHA256SUMS.txt
             --draft
