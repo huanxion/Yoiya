@@ -1,5 +1,5 @@
-# User data, databases & local runtime caches
-data/
+# User data, databases & local runtime caches (anchored to repo root so src/.../app/data/ is tracked!)
+/data/
 *.db
 *.db-shm
 *.db-wal
@@ -13,8 +13,8 @@ data/
 *.dmg
 
 # Local environment & signing secrets
-local.properties
-local.env.ps1
+/local.properties
+/local.env.ps1
 .env
 .env.*
 *.jks
@@ -22,13 +22,15 @@ local.env.ps1
 *.p12
 *.pem
 *.key
-keystore.properties
+/keystore.properties
 
 # Gradle, Kotlin & build outputs
-.gradle/
-.kotlin/
-build/
-**/build/
+/.gradle/
+/.kotlin/
+/build/
+/app/build/
+/desktopApp/build/
+/shared/build/
 captures/
 .cxx/
 
