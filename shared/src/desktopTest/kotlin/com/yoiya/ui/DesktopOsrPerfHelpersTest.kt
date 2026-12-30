@@ -2,6 +2,7 @@ package com.yoiya.ui
 
 import com.yoiya.ui.components.dict.OsrDirtyRectMerger
 import com.yoiya.ui.components.dict.OsrRect
+import com.yoiya.ui.components.dict.OsrScrollClassifier
 import com.yoiya.ui.components.dict.OsrWheelAccumulator
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -103,5 +104,16 @@ class DesktopOsrPerfHelpersTest {
         assertEquals(0 to 0, acc.accumulate(0.006, 0.006, nowMs = 100L))
         assertEquals(1 to 0, acc.accumulate(0.006, 0.0, nowMs = 116L))
         assertEquals(0 to 1, acc.accumulate(0.0, 0.006, nowMs = 132L))
+    }
+
+    @Test
+    fun scrollClassifierDetectsTouchpadVsDiscreteWheel() {
+        assertTrue(OsrScrollClassifier.isTouchpadDelta(0.0, 0.14))
+        assertTrue(OsrScrollClassifier.isTouchpadDelta(-0.22, 0.0))
+        assertTrue(OsrScrollClassifier.isTouchpadDelta(0.0, 1.35))
+        assertTrue(OsrScrollClassifier.isTouchpadDelta(0.0, 1.0, preciseWheelRotation = 0.25))
+        assertFalse(OsrScrollClassifier.isTouchpadDelta(0.0, 1.0, preciseWheelRotation = 1.0))
+        assertFalse(OsrScrollClassifier.isTouchpadDelta(0.0, -3.0, preciseWheelRotation = -3.0))
+        assertFalse(OsrScrollClassifier.isTouchpadDelta(0.0, 0.5, isBlockScroll = true))
     }
 }

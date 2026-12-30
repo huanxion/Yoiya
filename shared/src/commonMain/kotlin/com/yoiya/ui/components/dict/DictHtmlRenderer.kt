@@ -1162,7 +1162,49 @@ body.compact .dict-expr {
 
   window.__osrScrollBy = function(x, y, dx, dy) {
     try {
-      window.scrollBy(dx || 0, dy || 0);
+      var sdx = Number(dx) || 0;
+      var sdy = Number(dy) || 0;
+      if (!sdx && !sdy) return false;
+      function canScrollEl(el, ddx, ddy) {
+        if (!el || el === document.body || el === document.documentElement) return false;
+        var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+        if (!cs) return false;
+        if (ddy !== 0) {
+          var oy = cs.overflowY;
+          if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && el.scrollHeight > el.clientHeight + 1) {
+            if ((ddy > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1) || (ddy < 0 && el.scrollTop > 0)) {
+              return true;
+            }
+          }
+        }
+        if (ddx !== 0) {
+          var ox = cs.overflowX;
+          if ((ox === 'auto' || ox === 'scroll' || ox === 'overlay') && el.scrollWidth > el.clientWidth + 1) {
+            if ((ddx > 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 1) || (ddx < 0 && el.scrollLeft > 0)) {
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+      function instantScroll(target, ddx, ddy) {
+        try {
+          target.scrollBy({ left: ddx, top: ddy, behavior: 'instant' });
+        } catch (err) {
+          target.scrollBy(ddx, ddy);
+        }
+      }
+      var el = (document.elementFromPoint && isFinite(x) && isFinite(y))
+        ? document.elementFromPoint(x, y)
+        : null;
+      while (el) {
+        if (canScrollEl(el, sdx, sdy)) {
+          instantScroll(el, sdx, sdy);
+          return true;
+        }
+        el = el.parentElement;
+      }
+      instantScroll(document.scrollingElement || window, sdx, sdy);
       return true;
     } catch (e) {
       return false;

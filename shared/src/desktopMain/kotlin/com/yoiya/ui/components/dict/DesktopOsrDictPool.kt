@@ -502,15 +502,16 @@ class OsrBrowserSession internal constructor(
         pixelsPerNotch: Double = 100.0
     ) {
         if (disposed) return
+        val safeModifiers = modifiers and InputEvent.CTRL_DOWN_MASK.inv()
         val now = System.currentTimeMillis()
         val (pixelsX, pixelsY) = wheelAccumulator.accumulate(dxDelta, dyDelta, now, pixelsPerNotch)
         if (pixelsY != 0) {
             // Strip SHIFT_DOWN_MASK so jcef.dll always routes vertical deltas to deltaY = -pixelsY.
-            sendWheelUnits(xDip, yDip, pixelsY, modifiers and InputEvent.SHIFT_DOWN_MASK.inv(), now)
+            sendWheelUnits(xDip, yDip, pixelsY, safeModifiers and InputEvent.SHIFT_DOWN_MASK.inv(), now)
         }
         if (pixelsX != 0) {
             // jcef.dll does NOT negate deltaX on SHIFT_DOWN; negate here so positive dxDelta scrolls right (deltaX < 0).
-            sendWheelUnits(xDip, yDip, -pixelsX, modifiers or InputEvent.SHIFT_DOWN_MASK, now)
+            sendWheelUnits(xDip, yDip, -pixelsX, safeModifiers or InputEvent.SHIFT_DOWN_MASK, now)
         }
     }
 

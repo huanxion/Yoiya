@@ -738,6 +738,31 @@ fun ProjectsScreen(
             }
             val paneGridState = if (activeKind == "reference") referenceGridState else projectGridState
             val paneListState = if (activeKind == "reference") referenceListState else projectListState
+            var prevTopId by remember(activeKind) { mutableStateOf<String?>(null) }
+            var prevSortKey by remember(activeKind) { mutableStateOf("$currentSortBy:$currentSortOrder:$searchQuery") }
+            val currentTopId = kindVisible.firstOrNull()?.id
+            val currentSortKey = "$currentSortBy:$currentSortOrder:$searchQuery"
+            LaunchedEffect(currentTopId, currentSortBy, currentSortOrder, useCardLayout, searchQuery) {
+                val shouldScrollToTop = prevTopId != null &&
+                    currentTopId != null &&
+                    currentTopId != prevTopId &&
+                    currentSortKey == prevSortKey &&
+                    currentSortBy == "updatedAt" &&
+                    !isSortAsc
+                prevTopId = currentTopId
+                prevSortKey = currentSortKey
+                if (shouldScrollToTop) {
+                    if (useCardLayout) {
+                        if (paneGridState.firstVisibleItemIndex > 0 || paneGridState.firstVisibleItemScrollOffset > 0) {
+                            paneGridState.animateScrollToItem(0, 0)
+                        }
+                    } else {
+                        if (paneListState.firstVisibleItemIndex > 0 || paneListState.firstVisibleItemScrollOffset > 0) {
+                            paneListState.animateScrollToItem(0, 0)
+                        }
+                    }
+                }
+            }
 
             Box(
                 modifier = Modifier
@@ -863,20 +888,25 @@ fun ProjectsScreen(
                                 bottom = bottomClearance
                             ),
                             horizontalArrangement = if (isCompact) Arrangement.spacedBy(12.dp) else Arrangement.spacedBy(22.dp, Alignment.Start),
-                            verticalArrangement = Arrangement.spacedBy(if (isCompact) 12.dp else 22.dp),
+                            verticalArrangement = Arrangement.Top,
                             modifier = Modifier.fillMaxSize()
                         ) {
+                            item(key = "__top_anchor__", span = { GridItemSpan(maxLineSpan) }) {
+                                Spacer(Modifier.height(0.dp))
+                            }
                             items(kindVisible, key = { it.id }) { item ->
                                 ProjectGridCard(
                                     item = item,
                                     coversDir = store.repository.coversDir,
                                     isCompact = isCompact,
                                     hideCover = item.id == hiddenCoverProjectId,
-                                    modifier = Modifier.animateItem(
-                                        fadeInSpec = tween(220),
-                                        placementSpec = spring(dampingRatio = 0.84f, stiffness = 360f),
-                                        fadeOutSpec = tween(180)
-                                    ),
+                                    modifier = Modifier
+                                        .animateItem(
+                                            fadeInSpec = tween(220),
+                                            placementSpec = spring(dampingRatio = 0.84f, stiffness = 360f),
+                                            fadeOutSpec = tween(180)
+                                        )
+                                        .padding(bottom = if (isCompact) 12.dp else 22.dp),
                                     onRegisterBounds = onRegisterItemBounds,
                                     onUnregisterBounds = onUnregisterItemBounds,
                                     onClick = { cRect, covRect ->
@@ -914,20 +944,25 @@ fun ProjectsScreen(
                                 top = if (isCompact) YoiyaSpacing.Xs else 4.dp,
                                 bottom = bottomClearance
                             ),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.Top,
                             modifier = Modifier.fillMaxSize()
                         ) {
+                            item(key = "__top_anchor__") {
+                                Spacer(Modifier.height(0.dp))
+                            }
                             items(kindVisible, key = { it.id }) { item ->
                                 ProjectListRow(
                                     item = item,
                                     coversDir = store.repository.coversDir,
                                     isCompact = isCompact,
                                     hideCover = item.id == hiddenCoverProjectId,
-                                    modifier = Modifier.animateItem(
-                                        fadeInSpec = tween(220),
-                                        placementSpec = spring(dampingRatio = 0.84f, stiffness = 360f),
-                                        fadeOutSpec = tween(180)
-                                    ),
+                                    modifier = Modifier
+                                        .animateItem(
+                                            fadeInSpec = tween(220),
+                                            placementSpec = spring(dampingRatio = 0.84f, stiffness = 360f),
+                                            fadeOutSpec = tween(180)
+                                        )
+                                        .padding(bottom = 12.dp),
                                     onRegisterBounds = onRegisterItemBounds,
                                     onUnregisterBounds = onUnregisterItemBounds,
                                     onClick = { cRect, covRect ->
@@ -1169,7 +1204,7 @@ fun ProjectsScreen(
         onDismiss = { editTarget = null },
         onSaved = {
             editTarget?.id?.let { store.invalidateCachedProject(it) }
-            store.refreshProjects(notifyBridge = true)
+            store.refreshProjects(notifyBridge = true, bumpCoverRevision = true)
         },
         onNotify = { store.notify(it) }
     )

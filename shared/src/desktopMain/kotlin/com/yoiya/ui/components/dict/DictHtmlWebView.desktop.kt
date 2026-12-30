@@ -454,6 +454,17 @@ private fun DesktopOsrDictWebView(
             .onPreviewKeyEvent { ev ->
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when {
+                    ev.isCtrlPressed && (
+                        ev.key == Key.Equals ||
+                            ev.key == Key.Plus ||
+                            ev.key == Key.Minus ||
+                            ev.key == Key.Zero ||
+                            ev.key == Key.NumPadAdd ||
+                            ev.key == Key.NumPadSubtract ||
+                            ev.key == Key.NumPad0
+                        ) -> {
+                        true
+                    }
                     ev.isCtrlPressed && ev.key == Key.C -> {
                         session.copySelection()
                         true
@@ -560,18 +571,46 @@ private fun DesktopOsrDictWebView(
                                 session.sendMouse(MouseEvent.MOUSE_ENTERED, xDip, yDip, mods)
                             }
                             PointerEventType.Scroll -> {
+                                val awtWheel = event.awtEventOrNull as? MouseWheelEvent
+                                if (event.keyboardModifiers.isCtrlPressed || awtWheel?.isControlDown == true) {
+                                    change.consume()
+                                    continue
+                                }
                                 val dx = change.scrollDelta.x.toDouble()
                                 val dy = change.scrollDelta.y.toDouble()
                                 if (dx != 0.0 || dy != 0.0) {
-                                    val awtWheel = event.awtEventOrNull as? MouseWheelEvent
+                                    val isBlockScroll = awtWheel?.scrollType == MouseWheelEvent.WHEEL_BLOCK_SCROLL
                                     val pixelsPerNotch = when {
-                                        awtWheel?.scrollType == MouseWheelEvent.WHEEL_BLOCK_SCROLL ->
+                                        isBlockScroll ->
                                             maxOf(240.0, session.viewH * 0.85)
                                         awtWheel != null && awtWheel.scrollAmount > 0 ->
                                             awtWheel.scrollAmount * (100.0 / 3.0)
                                         else -> 100.0
                                     }
-                                    session.sendWheelDelta(xDip, yDip, dx, dy, mods, pixelsPerNotch)
+                                    val isTouchpad = OsrScrollClassifier.isTouchpadDelta(
+                                        dxDelta = dx,
+                                        dyDelta = dy,
+                                        preciseWheelRotation = awtWheel?.preciseWheelRotation,
+                                        isBlockScroll = isBlockScroll
+                                    )
+                                    if (isTouchpad) {
+                                        session.resetScrollAccumulator()
+                                        session.scrollBy(
+                                            xDip = xDip,
+                                            yDip = yDip,
+                                            dxDip = dx * pixelsPerNotch,
+                                            dyDip = dy * pixelsPerNotch
+                                        )
+                                    } else {
+                                        session.sendWheelDelta(
+                                            xDip = xDip,
+                                            yDip = yDip,
+                                            dxDelta = dx,
+                                            dyDelta = dy,
+                                            modifiers = mods and InputEvent.CTRL_DOWN_MASK.inv(),
+                                            pixelsPerNotch = pixelsPerNotch
+                                        )
+                                    }
                                     change.consume()
                                 }
                             }

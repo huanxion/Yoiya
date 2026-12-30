@@ -648,7 +648,7 @@ class AppStore(
                 if (res.total == 0) {
                     notify("当前列表都已经有封面啦")
                 } else {
-                    refreshProjects(notifyBridge = true)
+                    refreshProjects(notifyBridge = true, bumpCoverRevision = true)
                     notify("封面补全完成：成功 ${res.found} / ${res.total}")
                 }
             } catch (err: Throwable) {
@@ -658,7 +658,7 @@ class AppStore(
         }
     }
 
-    fun refreshProjects(notifyBridge: Boolean = false) {
+    fun refreshProjects(notifyBridge: Boolean = false, bumpCoverRevision: Boolean = false) {
         val currentKind = projectsKind
         val otherKind = if (currentKind == "reference") "project" else "reference"
         scope.launch {
@@ -668,7 +668,7 @@ class AppStore(
                 if (currentKind == "reference") referenceItems = primaryList else projectItems = primaryList
                 loadedKinds = loadedKinds + currentKind
                 syncLastCoverFromList(primaryList)
-                coverRevision++
+                if (bumpCoverRevision) coverRevision++
                 projectsVersion++
                 if (notifyBridge) onProjectsSyncedToBridge?.invoke()
             } catch (err: Throwable) {

@@ -177,3 +177,26 @@ class OsrWheelAccumulator(
         hasEvent = false
     }
 }
+
+/**
+ * Classifies whether a desktop scroll event originates from a precision touchpad
+ * (fine fractional delta) versus a discrete mouse wheel notch.
+ */
+object OsrScrollClassifier {
+    fun isTouchpadDelta(
+        dxDelta: Double,
+        dyDelta: Double,
+        preciseWheelRotation: Double? = null,
+        isBlockScroll: Boolean = false
+    ): Boolean {
+        if (isBlockScroll) return false
+        fun isFractional(v: Double): Boolean {
+            val av = kotlin.math.abs(v)
+            if (av < 1e-4) return false
+            val frac = av - kotlin.math.floor(av)
+            return frac > 0.02 && frac < 0.98
+        }
+        if (preciseWheelRotation != null && isFractional(preciseWheelRotation)) return true
+        return isFractional(dxDelta) || isFractional(dyDelta)
+    }
+}
