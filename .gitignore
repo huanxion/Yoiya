@@ -1,0 +1,42 @@
+# User data, databases & local runtime caches
+data/
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+
+# Built packages & installers
+*.apk
+*.aab
+*.msi
+*.exe
+*.dmg
+
+# Local environment & signing secrets
+local.properties
+local.env.ps1
+.env
+.env.*
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+keystore.properties
+
+# Gradle, Kotlin & build outputs
+.gradle/
+.kotlin/
+build/
+**/build/
+captures/
+.cxx/
+
+# IDE & OS files
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.DS_Store
+Thumbs.db
