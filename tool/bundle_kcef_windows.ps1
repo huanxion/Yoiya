@@ -131,6 +131,31 @@ try {
     Copy-Item -Path (Join-Path $jbrRoot "bin\*") -Destination $TargetDir -Recurse -Force
     Copy-Item -Path (Join-Path $jbrRoot "lib\*") -Destination $TargetDir -Recurse -Force
 
+    # Conservative blacklist: drop JDK VM/compiler/IDE-font/extra-locale payload that JCEF does not need.
+    Write-Host "[KCEF] Pruning unused JBR payload..."
+    $pruneDirs = @("server", "fonts", "jfr", "security")
+    $pruneFiles = @(
+        "modules", "ct.sym", "jvm.lib", "jawt.lib", "jrt-fs.jar", "classlist", "tzdb.dat", "tzmappings", "jvm.cfg",
+        "javac.exe", "javadoc.exe", "jcmd.exe", "jdb.exe", "jfr.exe", "jhsdb.exe", "jinfo.exe", "jmap.exe", "jps.exe",
+        "jrunscript.exe", "jstack.exe", "jstat.exe", "jwebserver.exe", "keytool.exe", "kinit.exe", "klist.exe",
+        "ktab.exe", "rmiregistry.exe", "serialver.exe", "jabswitch.exe", "jaccessinspector.exe", "jaccesswalker.exe"
+    )
+    foreach ($d in $pruneDirs) {
+        $p = Join-Path $TargetDir $d
+        if (Test-Path -LiteralPath $p -PathType Container) { Remove-Item -LiteralPath $p -Recurse -Force }
+    }
+    foreach ($f in $pruneFiles) {
+        $p = Join-Path $TargetDir $f
+        if (Test-Path -LiteralPath $p -PathType Leaf) { Remove-Item -LiteralPath $p -Force }
+    }
+    $keepLocales = @("en-US.pak", "zh-CN.pak", "zh-TW.pak", "ja.pak")
+    $localesDir = Join-Path $TargetDir "locales"
+    if (Test-Path -LiteralPath $localesDir -PathType Container) {
+        Get-ChildItem -LiteralPath $localesDir -Filter "*.pak" -File |
+            Where-Object { $keepLocales -notcontains $_.Name } |
+            Remove-Item -Force
+    }
+
     # Create install.lock so DesktopKcefManager treats this bundle as pre-installed
     New-Item -ItemType File -Force -Path (Join-Path $TargetDir "install.lock") | Out-Null
 
@@ -139,6 +164,9 @@ try {
         "icudtl.dat",
         "chrome_elf.dll",
         "locales\zh-CN.pak",
+        "locales\en-US.pak",
+        "jcef.dll",
+        "jcef_helper.exe",
         "install.lock"
     )
     $missing = @()

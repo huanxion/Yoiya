@@ -165,7 +165,7 @@ android {
     }
 
     androidResources {
-        noCompress += listOf("dat", "bin", "gz")
+        noCompress += listOf("dat", "gz")
     }
 }
 
