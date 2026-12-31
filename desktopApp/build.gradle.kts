@@ -47,7 +47,14 @@ compose.desktop {
             packageVersion = desktopPackageVersion
             description = "Yoiya - Japanese lyrics translation and offline dictionary workbench"
             vendor = "Yoiya"
-            includeAllModules = true
+            // jlink 按需裁剪：suggestRuntimeModules 结果 + 方案要求模块
+            // + jdk.localedata(中/日 Locale 数据) + jdk.charsets(GBK/Shift_JIS 等歌词站点编码) + jdk.zipfs
+            modules(
+                "java.base", "java.desktop", "java.logging", "java.management", "java.naming",
+                "java.net.http", "java.prefs", "java.sql", "java.xml", "java.instrument",
+                "jdk.crypto.ec", "jdk.unsupported", "jdk.httpserver",
+                "jdk.localedata", "jdk.charsets", "jdk.zipfs"
+            )
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
             windows {
                 iconFile.set(project.layout.projectDirectory.file("resources/windows/yoiya.ico"))

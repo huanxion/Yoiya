@@ -107,7 +107,12 @@ android {
             isDebuggable = true
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             isDebuggable = false
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
@@ -165,7 +170,7 @@ android {
     }
 
     androidResources {
-        noCompress += listOf("dat", "bin", "gz")
+        noCompress += listOf("dat", "gz")
     }
 }
 
